@@ -372,3 +372,28 @@ With the setting **on**, selecting each formula's visual rectangle enlarged by 1
 **Compared with this project's method** (same fixtures, known LaTeX): invisible-text embedding gives zero pixel difference for both inputs, and PDFKit returns the LaTeX for every formula, including inline ones, when selecting the visible rectangle. The correctness of the LaTeX itself still depends on the recognizer (UniMERNet etc.) or manual correction.
 
 **Not done:** manual drag selection in macOS Preview; copying in Acrobat Reader and Chrome; comparison on real documents.
+
+
+## Vertical Japanese OCR (NDLOCR-lite) & Handwriting-Aware `.aldc` Export (2026-12-04)
+
+| Item | Details |
+| --- | --- |
+| Vertical OCR model | [`ndl-lab/ndlocr-lite`](https://github.com/ndl-lab/ndlocr-lite) (DEIM-s 1024x1024 layout detector + PARSeq-NDL text recognizers, ONNX weights) |
+| Runtime isolation | `.venv-ndlocr` (Python 3.12 + `onnxruntime==1.23.2`), invoked via persistent worker `src/alice_stem_reader/recognize/ndlocr_worker.py` (`shared_ndlocr_backend()`) |
+| Weight location | `models/ndlocr-lite/` (not tracked in Git; ignored via `.gitignore` alongside `.venv-ndlocr/`) |
+| Selection policy | `recognize/textocr.py:ocr_page_text_smart` (`auto` / `ndlocr` / `ppocr`; probes vertical ratio at 300 DPI and routes vertical-dominant Japanese pages to `NDLOCR-lite`) |
+
+**Benchmark on Kanbun Dojo Ch2 L01 (5 scanned pages, CPU, 300 DPI):**
+- Total processing time: `8.82 s` (`~1.76 s/page`).
+- Eliminated `PP-OCR` (150 DPI) vertical drops and frame scrambling on Page 1:
+  - Before (`PP-OCR`): `莫「不非は下にくる行為・状態を否定し無は...`, `单純否定形`, missing `「」`/`〈〉`/`っ`.
+  - After (`NDLOCR-lite`): exact `「不」「非」は下にくる行為・状態を否定し、「無」は下にくる事実・物事を否定する。`, `単純否定形`, `返読文字で、下から返って「～ニあらズ」と読み、〈～ではない〉という意味。`, and reading order matching the vertical textbook boxes.
+
+**Handwriting Classifier (`src/alice_stem_reader/recognize/handwriting.py`):**
+- Classifies each OCR line into `printed`, `handwriting_pencil` (light gray / low dark-ink ratio / circled margin notes), or `handwriting_pen` (red or green ink over non-highlighted regions).
+- Explicitly guards textbook **orange/yellow highlighter strokes over dark printed ink** (`lum < 165` + neutral-black ink fraction `< 0.20`, accent mask `lum < 175`) and **tiny kana furigana** (`_KANA_RUBY_RE`, narrow bbox `<= 32 px`) so printed ruby (`まぬか`) and highlighted notes (`*難=困難。`) remain `printed`.
+- Verified across all 5 pages of Kanbun Ch2 L01 (`122` printed lines, `3` pencil handwriting lines `['(弗)', '莫', 'ズ)に']` accurately isolated).
+
+**Non-Destructive `.aldc` (v1) Export (`src/alice_stem_reader/aldc_export.py`, `cli.py to-aldc`):**
+- Source PDF is strictly read-only (`SHA-256` verified before and after export; e.g. `4787672f4db830517b95aa669688e6bb37244508af531d811e64ac53d30dc71c` unchanged).
+- Handwriting handling modes: `--handwriting exclude` (default; printed body only), `--handwriting include` (`<span class="aldc-handwriting">`), `--handwriting separate` (appends `<aside class="aldc-handwriting-notes">`).

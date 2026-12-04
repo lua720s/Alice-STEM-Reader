@@ -14,6 +14,7 @@
 .env.*
 .pytest_cache/
 .venv-ml/
+.venv-ndlocr/
 .venv/
 __pycache__/
 build/

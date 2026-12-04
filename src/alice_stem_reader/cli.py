@@ -597,7 +597,60 @@ def build_parser() -> argparse.ArgumentParser:
     vd.add_argument("derived")
     vd.add_argument("--dpi", type=int, action="append", default=None)
     vd.set_defaults(func=cmd_verify_derived)
+
+    ta = sub.add_parser("to-aldc", help="non-destructively convert a PDF to an .aldc container with OCR and handwriting handling")
+    ta.add_argument("input", help="source PDF path (never modified)")
+    ta.add_argument("-o", "--out", required=True, help="output .aldc file path")
+    ta.add_argument("--ocr-engine", choices=["auto", "ndlocr", "ppocr"], default="auto", help="OCR engine selection")
+    ta.add_argument("--handwriting", choices=["exclude", "include", "separate"], default="exclude", help="how to handle handwritten annotations")
+    ta.add_argument("--pages", default="", help="optional comma-separated 1-based page numbers or ranges (e.g. 1,2,4-6)")
+    ta.add_argument("--dpi", type=int, default=300, help="render DPI for OCR and page assets")
+    ta.add_argument("--force-ocr", action="store_true", help="ignore existing PDF text layer and run OCR")
+    ta.add_argument("--no-images", action="store_true", help="omit rendered page PNGs from .aldc assets")
+    ta.add_argument("--title", default=None, help="optional document title override")
+    ta.add_argument("--json", action="store_true", help="print result summary as JSON")
+    ta.set_defaults(func=cmd_to_aldc)
     return p
+
+
+def _parse_pages_spec(spec: str) -> list[int] | None:
+    if not spec or not spec.strip():
+        return None
+    pages: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo_s, hi_s = part.split("-", 1)
+            lo, hi = int(lo_s), int(hi_s)
+            if lo <= hi:
+                pages.extend(range(lo, hi + 1))
+        else:
+            pages.append(int(part))
+    return sorted(set(pages)) or None
+
+
+def cmd_to_aldc(a) -> int:
+    import json
+    from .aldc_export import convert_pdf_to_aldc
+
+    res = convert_pdf_to_aldc(
+        a.input,
+        a.out,
+        ocr_engine=a.ocr_engine,
+        handwriting_mode=a.handwriting,
+        pages=_parse_pages_spec(a.pages),
+        dpi=a.dpi,
+        include_page_images=not a.no_images,
+        force_ocr=bool(a.force_ocr),
+        title=a.title,
+    )
+    if a.json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
 
 
 def main(argv=None) -> int:
